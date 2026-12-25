@@ -19,8 +19,8 @@ for r in "${regions[@]}"; do
   osmium tags-filter --overwrite "$work/$r.osm.pbf" \
     nwr/building nwr/leisure=golf_course,swimming_pool nwr/golf nwr/amenity=parking,parking_space \
     w/area:highway w/highway -o "$work/$r-main.pbf"
-  # Woods and water (build.py keeps them on courses only).
-  osmium tags-filter --overwrite "$work/$r.osm.pbf" nwr/natural=wood,scrub,water nwr/landuse=forest -o "$work/$r-woods.pbf"
+  # Ponds and lakes, and woods and rivers (build.py keeps those on courses only).
+  osmium tags-filter --overwrite "$work/$r.osm.pbf" nwr/natural=wood,scrub,water nwr/landuse=forest,reservoir -o "$work/$r-woods.pbf"
   main+=("$work/$r-main.pbf")
   woods+=("$work/$r-woods.pbf")
   polys+=("$work/$r.poly")

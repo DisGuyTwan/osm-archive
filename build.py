@@ -9,14 +9,17 @@ build.sh has cut Geofabrik's extracts down with osmium-tool.
   build.py --main MAIN.pbf... [--woods WOODS.pbf...] --poly REGION.poly...
            --tmp DIR --out FILE [--latest latest.json]
 
-Woods and water are only kept within each golf course's box (plus a margin),
-clipped to it, since they only count inside a course (area.ts): Quebec's
-forests alone would otherwise outweigh everything else.
+Woods, and water that runs or dries up, are only kept within each golf
+course's box (plus a margin), clipped to it, since they only count inside a
+course (area.ts): Quebec's forests alone would otherwise outweigh everything
+else. Ponds, lakes and reservoirs are kept everywhere, since they come off any
+big lot; one over more than WHOLE_TILES tiles is cut tile by tile, so a lot on
+a big lake doesn't read its whole shore.
 
 Three layers of tiles, each a square of `deg` degrees:
   f  (0.01°) what's on a lot or a course: buildings, pools, parking, paved
-     areas, service roads, golf courses and their features, woods and water
-     on courses;
+     areas, service roads, golf courses and their features, ponds and lakes,
+     woods and rivers on courses;
   s  (0.02°) every street a car drives (a grass run's stops, a lot's road
      allowance);
   r  (0.1°)  the main roads across a run.
@@ -24,7 +27,8 @@ A feature goes in every tile its box touches; the reader keeps one of each.
 
 File (integers little-endian):
   0               "OSMTILE1", uint32 header length H, uint32 0
-  16              gzip(JSON header): built, osm (the extracts' date), layers
+  16              gzip(JSON header): built, osm (the extracts' date), water (true:
+                  every pond is in, not only those on courses), layers
                   {name: {deg, per}}, blocks {"layer/by/bx": [offset, length]}
                   into the block indexes, indexBytes, and cover {"by/bx": "F",
                   or 25 hex digits: which 0.1° cells of that 1° block are in
@@ -42,6 +46,7 @@ first relative to the one before.
 import argparse
 import datetime as dt
 import gzip
+import hashlib
 import json
 import os
 import shutil
@@ -51,7 +56,7 @@ import sys
 
 import osmium
 import shapely
-from shapely.geometry import Polygon, box
+from shapely.geometry import MultiPolygon, Polygon, box
 from shapely.ops import unary_union
 from shapely.prepared import prep
 from shapely.strtree import STRtree
@@ -63,12 +68,17 @@ MAIN = {"motorway", "trunk", "primary", "secondary", "tertiary", "unclassified"}
 # Only the tags something in the app reads (area.ts, lawn.ts, roads.ts, detect.ts, estimated-lot.ts).
 KEEP = {
     "type", "building", "leisure", "golf", "natural", "landuse", "amenity", "area:highway", "highway", "area",
-    "name", "ref", "oneway", "junction", "maxspeed", "access", "motorcar", "motor_vehicle", "width", "service",
+    "water", "intermittent", "name", "ref", "oneway", "junction", "maxspeed", "access", "motorcar", "motor_vehicle", "width", "service",
 }
 # A course's box reaches this far past its outline (degrees): what a scan box takes in.
 GOLF_MARGIN = 0.002
 # Woods clipped to a course keep ids of their own, out of OSM's range (and under 2^53).
 SYNTH = 7 * 10**15
+# A lake over more tiles than this is cut at their edges, each piece with an id from here up (under 9e15, the app's own).
+WHOLE_TILES = 4
+PIECES = 8 * 10**15
+# Water that isn't a pond (the app's water lookup leaves it out too).
+RUNNING = {"river", "canal", "stream", "ditch"}
 # A feature over more tiles than this is a mapping error, not a lot.
 MAX_TILES = 2500
 
@@ -100,6 +110,43 @@ def layers_for(tags):
     return out
 
 
+def is_still(tags):
+    """A pond, lake or reservoir: what the app's water lookup selects."""
+    return (tags.get("natural") == "water" and tags.get("water") not in RUNNING and tags.get("intermittent") != "yes") or tags.get("landuse") == "reservoir"
+
+
+def polygons_of(g):
+    return [p for p in getattr(g, "geoms", [g]) if isinstance(p, Polygon) and not p.is_empty]
+
+
+def ring_records(polys):
+    """Polygons as a multipolygon record's rings."""
+    rings = []
+    for p in polys:
+        for role, ring in [("outer", p.exterior), *(("inner", hole) for hole in p.interiors)]:
+            rings.append([role, delta([(round(y * E7), round(x * E7)) for x, y in ring.coords])])
+    return rings
+
+
+def tile_pieces(g, deg, x0, x1, y0, y1):
+    """Yields (iy, ix, polygons): `g` cut at the tiles' edges, halving the box so a long shore isn't clipped whole for each tile."""
+    polys = polygons_of(shapely.clip_by_rect(g, x0 * deg - 180, y0 * deg - 90, (x1 + 1) * deg - 180, (y1 + 1) * deg - 90))
+    if not polys:
+        return
+    if x0 == x1 and y0 == y1:
+        yield y0, x0, polys
+        return
+    part = polys[0] if len(polys) == 1 else MultiPolygon(polys)
+    if x1 - x0 >= y1 - y0:
+        mid = (x0 + x1) // 2
+        yield from tile_pieces(part, deg, x0, mid, y0, y1)
+        yield from tile_pieces(part, deg, mid + 1, x1, y0, y1)
+    else:
+        mid = (y0 + y1) // 2
+        yield from tile_pieces(part, deg, x0, x1, y0, mid)
+        yield from tile_pieces(part, deg, x0, x1, mid + 1, y1)
+
+
 def delta(points):
     """[(lat7, lon7), ...] as [lat, lon, dlat, dlon, ...]."""
     out = []
@@ -117,22 +164,42 @@ class Emitter:
         self.out = open(path, "w", encoding="utf-8", buffering=1 << 22)
         self.count = 0
         self.skipped = 0
+        self.ponds = 0
+
+    @staticmethod
+    def tiles(layer, lats, lons):
+        """The tiles a box touches: x0, x1, y0, y1."""
+        deg = round(LAYERS[layer] * E7)
+        return (min(lons) + 180 * E7) // deg, (max(lons) + 180 * E7) // deg, (min(lats) + 90 * E7) // deg, (max(lats) + 90 * E7) // deg
+
+    def write(self, layer, iy, ix, line):
+        per = round(1 / LAYERS[layer])
+        self.out.write(f"{layer}{iy // per:03d}{ix // per:03d}{iy:06d}{ix:06d}\t{line}\n")
+        self.count += 1
 
     def emit(self, layer, record, lats, lons):
-        deg = round(LAYERS[layer] * E7)
-        per = round(1 / LAYERS[layer])
-        x0 = (min(lons) + 180 * E7) // deg
-        x1 = (max(lons) + 180 * E7) // deg
-        y0 = (min(lats) + 90 * E7) // deg
-        y1 = (max(lats) + 90 * E7) // deg
+        x0, x1, y0, y1 = self.tiles(layer, lats, lons)
         if (x1 - x0 + 1) * (y1 - y0 + 1) > MAX_TILES:
             self.skipped += 1
             return
         line = json.dumps(record, separators=(",", ":"), ensure_ascii=False)
         for iy in range(y0, y1 + 1):
             for ix in range(x0, x1 + 1):
-                self.out.write(f"{layer}{iy // per:03d}{ix // per:03d}{iy:06d}{ix:06d}\t{line}\n")
-                self.count += 1
+                self.write(layer, iy, ix, line)
+
+    def water(self, osm_id, tags, g):
+        """A pond or lake: whole in each tile it touches, or cut at their edges when it's big."""
+        w, s, e, n = g.bounds
+        box7 = [round(s * E7), round(n * E7)], [round(w * E7), round(e * E7)]
+        x0, x1, y0, y1 = self.tiles("f", *box7)
+        self.ponds += 1
+        if (x1 - x0 + 1) * (y1 - y0 + 1) <= WHOLE_TILES:
+            self.emit("f", ["r", SYNTH + osm_id, tags, ring_records(polygons_of(g))], *box7)
+            return
+        for iy, ix, polys in tile_pieces(g, LAYERS["f"], x0, x1, y0, y1):
+            # The same id from both regions' extracts, so a lake on the border is still kept once.
+            piece = int.from_bytes(hashlib.blake2b(f"{osm_id},{iy},{ix}".encode(), digest_size=8).digest(), "big") % (9 * 10**14)
+            self.write("f", iy, ix, json.dumps(["r", PIECES + piece, tags, ring_records(polys)], separators=(",", ":"), ensure_ascii=False))
 
     def close(self):
         self.out.close()
@@ -256,35 +323,37 @@ def pack(args):
 
     print(f"{len(courses)} golf courses", file=sys.stderr)
     tree = STRtree(courses)
-    for path in args.woods if courses else []:
+    for path in args.woods:
         for obj in osmium.FileProcessor(path).with_locations().with_areas():
             if not obj.is_area():
                 continue
             tags = keep_tags(obj.tags)
             if "golf" in tags or tags.get("leisure") == "golf_course":
                 continue  # In the main layer already.
-            if not (tags.get("natural") in ("wood", "scrub", "water") or tags.get("landuse") == "forest"):
+            if not (tags.get("natural") in ("wood", "scrub", "water") or tags.get("landuse") in ("forest", "reservoir")):
                 continue
             g = area_shape(obj)
             if g is None or g.is_empty:
+                continue
+            if is_still(tags):
+                if tags.get("natural") != "water":
+                    # The app selects a reservoir as a way, and this is a multipolygon now.
+                    tags = {**tags, "natural": "water"}
+                tags["type"] = "multipolygon"
+                em.water(obj.id, tags, g)
                 continue
             near = tree.query(box(*g.bounds))
             if len(near) == 0:
                 continue
             clipped = unary_union([shapely.clip_by_rect(g, *courses[i].bounds) for i in near])
-            polys = [p for p in getattr(clipped, "geoms", [clipped]) if isinstance(p, Polygon) and not p.is_empty]
+            polys = polygons_of(clipped)
             if not polys:
                 continue
-            rings = []
-            for p in polys:
-                rings.append(["outer", delta([(round(y * E7), round(x * E7)) for x, y in p.exterior.coords])])
-                for hole in p.interiors:
-                    rings.append(["inner", delta([(round(y * E7), round(x * E7)) for x, y in hole.coords])])
             tags["type"] = "multipolygon"
             w, s, e, n = unary_union(polys).bounds
-            em.emit("f", ["r", SYNTH + obj.id, tags, rings], [round(s * E7), round(n * E7)], [round(w * E7), round(e * E7)])
+            em.emit("f", ["r", SYNTH + obj.id, tags, ring_records(polys)], [round(s * E7), round(n * E7)], [round(w * E7), round(e * E7)])
     em.close()
-    print(f"{em.count} tile records, {em.skipped} features too big", file=sys.stderr)
+    print(f"{em.ponds} ponds and lakes, {em.count} tile records, {em.skipped} features too big", file=sys.stderr)
 
     # Group by tile; -u drops the copies of what both regions' extracts hold.
     ordered = os.path.join(args.tmp, "sorted.txt")
@@ -333,6 +402,7 @@ def pack(args):
         "v": 1,
         "built": dt.datetime.now(dt.timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ"),
         "osm": min(dates) if dates else None,
+        "water": True,
         "layers": {k: {"deg": v, "per": round(1 / v)} for k, v in LAYERS.items()},
         "blocks": block_ranges,
         "indexBytes": index_bytes,

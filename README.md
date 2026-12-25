@@ -1,7 +1,7 @@
 # osm-archive
 
-OpenStreetMap features for Quebec and Ontario (buildings, streets, golf courses
-and what's on them), packed in small tiles so a server can read only the few
+OpenStreetMap features for Quebec and Ontario (buildings, streets, ponds and
+lakes, golf courses and what's on them), packed in small tiles so a server can read only the few
 under a property. Used by the calculator at https://calculator.antoinesimard.com.
 
 A GitHub Action rebuilds it every night from

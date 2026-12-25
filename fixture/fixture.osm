@@ -52,6 +52,30 @@
   <node id="50" version="1" lat="45.5095000" lon="-73.3120000"/>
   <node id="51" version="1" lat="45.5091000" lon="-73.3101000"/>
   <node id="52" version="1" lat="45.5099000" lon="-73.3101000"/>
+  <node id="53" version="1" lat="45.52" lon="-73.321"/>
+  <node id="54" version="1" lat="45.52" lon="-73.3195"/>
+  <node id="55" version="1" lat="45.521" lon="-73.3195"/>
+  <node id="56" version="1" lat="45.521" lon="-73.321"/>
+  <node id="57" version="1" lat="45.522" lon="-73.321"/>
+  <node id="58" version="1" lat="45.522" lon="-73.3195"/>
+  <node id="59" version="1" lat="45.5225" lon="-73.3195"/>
+  <node id="60" version="1" lat="45.5225" lon="-73.321"/>
+  <node id="61" version="1" lat="45.523" lon="-73.321"/>
+  <node id="62" version="1" lat="45.523" lon="-73.3195"/>
+  <node id="63" version="1" lat="45.5235" lon="-73.3195"/>
+  <node id="64" version="1" lat="45.5235" lon="-73.321"/>
+  <node id="65" version="1" lat="45.524" lon="-73.321"/>
+  <node id="66" version="1" lat="45.524" lon="-73.3195"/>
+  <node id="67" version="1" lat="45.5245" lon="-73.3195"/>
+  <node id="68" version="1" lat="45.5245" lon="-73.321"/>
+  <node id="69" version="1" lat="45.6" lon="-73.4"/>
+  <node id="70" version="1" lat="45.6" lon="-73.35"/>
+  <node id="71" version="1" lat="45.63" lon="-73.35"/>
+  <node id="72" version="1" lat="45.63" lon="-73.4"/>
+  <node id="73" version="1" lat="45.612" lon="-73.378"/>
+  <node id="74" version="1" lat="45.612" lon="-73.374"/>
+  <node id="75" version="1" lat="45.614" lon="-73.374"/>
+  <node id="76" version="1" lat="45.614" lon="-73.378"/>
   <way id="101" version="1">
     <nd ref="1"/>
     <nd ref="2"/>
@@ -166,6 +190,55 @@
     <tag k="highway" v="service"/>
     <tag k="service" v="driveway"/>
   </way>
+  <way id="201" version="1">
+    <nd ref="53"/>
+    <nd ref="54"/>
+    <nd ref="55"/>
+    <nd ref="56"/>
+    <nd ref="53"/>
+    <tag k="natural" v="water"/>
+    <tag k="water" v="pond"/>
+  </way>
+  <way id="202" version="1">
+    <nd ref="57"/>
+    <nd ref="58"/>
+    <nd ref="59"/>
+    <nd ref="60"/>
+    <nd ref="57"/>
+    <tag k="natural" v="water"/>
+    <tag k="water" v="river"/>
+  </way>
+  <way id="203" version="1">
+    <nd ref="61"/>
+    <nd ref="62"/>
+    <nd ref="63"/>
+    <nd ref="64"/>
+    <nd ref="61"/>
+    <tag k="natural" v="water"/>
+    <tag k="intermittent" v="yes"/>
+  </way>
+  <way id="204" version="1">
+    <nd ref="65"/>
+    <nd ref="66"/>
+    <nd ref="67"/>
+    <nd ref="68"/>
+    <nd ref="65"/>
+    <tag k="landuse" v="reservoir"/>
+  </way>
+  <way id="205" version="1">
+    <nd ref="69"/>
+    <nd ref="70"/>
+    <nd ref="71"/>
+    <nd ref="72"/>
+    <nd ref="69"/>
+  </way>
+  <way id="206" version="1">
+    <nd ref="73"/>
+    <nd ref="74"/>
+    <nd ref="75"/>
+    <nd ref="76"/>
+    <nd ref="73"/>
+  </way>
   <relation id="1001" version="1">
     <member type="way" ref="104" role="outer"/>
     <tag k="type" v="multipolygon"/>
@@ -177,5 +250,12 @@
     <member type="way" ref="108" role="inner"/>
     <tag k="type" v="multipolygon"/>
     <tag k="building" v="yes"/>
+  </relation>
+  <relation id="1003" version="1">
+    <member type="way" ref="205" role="outer"/>
+    <member type="way" ref="206" role="inner"/>
+    <tag k="type" v="multipolygon"/>
+    <tag k="natural" v="water"/>
+    <tag k="name" v="Lac Fixture"/>
   </relation>
 </osm>
