@@ -119,6 +119,11 @@ def polygons_of(g):
     return [p for p in getattr(g, "geoms", [g]) if isinstance(p, Polygon) and not p.is_empty]
 
 
+def cut(g, w, s, e, n):
+    """The polygons of `g` inside a box. Not clip_by_rect: on shores with points on the box's edge it fails, or quietly gets the area wrong."""
+    return polygons_of(shapely.intersection(g if g.is_valid else g.buffer(0), box(w, s, e, n)))
+
+
 def ring_records(polys):
     """Polygons as a multipolygon record's rings."""
     rings = []
@@ -130,7 +135,7 @@ def ring_records(polys):
 
 def tile_pieces(g, deg, x0, x1, y0, y1):
     """Yields (iy, ix, polygons): `g` cut at the tiles' edges, halving the box so a long shore isn't clipped whole for each tile."""
-    polys = polygons_of(shapely.clip_by_rect(g, x0 * deg - 180, y0 * deg - 90, (x1 + 1) * deg - 180, (y1 + 1) * deg - 90))
+    polys = cut(g, x0 * deg - 180, y0 * deg - 90, (x1 + 1) * deg - 180, (y1 + 1) * deg - 90)
     if not polys:
         return
     if x0 == x1 and y0 == y1:
@@ -345,7 +350,7 @@ def pack(args):
             near = tree.query(box(*g.bounds))
             if len(near) == 0:
                 continue
-            clipped = unary_union([shapely.clip_by_rect(g, *courses[i].bounds) for i in near])
+            clipped = unary_union([p for i in near for p in cut(g, *courses[i].bounds)])
             polys = polygons_of(clipped)
             if not polys:
                 continue
