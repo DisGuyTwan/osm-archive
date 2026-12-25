@@ -13,6 +13,7 @@ current one. The file format is described at the top of `build.py`.
 
 - `build.sh`, `build.py`: cut the extracts down and pack them (osmium-tool,
   pyosmium, shapely)
+- `check.py`: looks a few lakes up in the build before it's published
 - `fixture/`: a tiny source and its archive. The calculator tests its reader on
   a copy of `fixture.bin`, so change the format in both places together.
 

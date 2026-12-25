@@ -12,8 +12,10 @@ build.sh has cut Geofabrik's extracts down with osmium-tool.
 Woods, and water that runs or dries up, are only kept within each golf
 course's box (plus a margin), clipped to it, since they only count inside a
 course (area.ts): Quebec's forests alone would otherwise outweigh everything
-else. Ponds, lakes and reservoirs are kept everywhere, since they come off any
-big lot; one over more than WHOLE_TILES tiles is cut tile by tile, so a lot on
+else. Ponds, lakes and reservoirs are kept wherever there's a building within
+about 10 km (NEAR_DEG), since they come off any big lot: the other lakes, most
+of the 3.7 million, are wilderness and took the file to 1.9 GB, near the 2 GB
+a release's file can have. One over more than WHOLE_TILES tiles is cut tile by tile, so a lot on
 a big lake doesn't read its whole shore.
 
 Three layers of tiles, each a square of `deg` degrees:
@@ -28,7 +30,7 @@ A feature goes in every tile its box touches; the reader keeps one of each.
 File (integers little-endian):
   0               "OSMTILE1", uint32 header length H, uint32 0
   16              gzip(JSON header): built, osm (the extracts' date), water (true:
-                  every pond is in, not only those on courses), layers
+                  ponds are in off courses too), layers
                   {name: {deg, per}}, blocks {"layer/by/bx": [offset, length]}
                   into the block indexes, indexBytes, and cover {"by/bx": "F",
                   or 25 hex digits: which 0.1° cells of that 1° block are in
@@ -77,6 +79,8 @@ SYNTH = 7 * 10**15
 # A lake over more tiles than this is cut at their edges, each piece with an id from here up (under 9e15, the app's own).
 WHOLE_TILES = 4
 PIECES = 8 * 10**15
+# Water is kept in cells of this many degrees that have a building in them or in one of the 8 around.
+NEAR_DEG = 0.1
 # Water that isn't a pond (the app's water lookup leaves it out too).
 RUNNING = {"river", "canal", "stream", "ditch"}
 # A feature over more tiles than this is a mapping error, not a lot.
@@ -170,6 +174,21 @@ class Emitter:
         self.count = 0
         self.skipped = 0
         self.ponds = 0
+        self.remote = 0
+        self.settled = set()
+
+    def settle(self, lat7, lon7):
+        """Notes a building at a point: water around it is kept."""
+        cell = round(NEAR_DEG * E7)
+        iy, ix = lat7 // cell, lon7 // cell
+        if (iy, ix, 0) not in self.settled:
+            self.settled.add((iy, ix, 0))
+            self.settled.update((iy + a, ix + b) for a in (-1, 0, 1) for b in (-1, 0, 1))
+
+    def near(self, south, west, north, east):
+        """Whether any of a box (1e-7 degrees) is near a building."""
+        cell = round(NEAR_DEG * E7)
+        return any((iy, ix) in self.settled for iy in range(south // cell, north // cell + 1) for ix in range(west // cell, east // cell + 1))
 
     @staticmethod
     def tiles(layer, lats, lons):
@@ -197,11 +216,18 @@ class Emitter:
         w, s, e, n = g.bounds
         box7 = [round(s * E7), round(n * E7)], [round(w * E7), round(e * E7)]
         x0, x1, y0, y1 = self.tiles("f", *box7)
+        if not self.near(box7[0][0], box7[1][0], box7[0][1], box7[1][1]):
+            self.remote += 1
+            return
         self.ponds += 1
         if (x1 - x0 + 1) * (y1 - y0 + 1) <= WHOLE_TILES:
             self.emit("f", ["r", SYNTH + osm_id, tags, ring_records(polygons_of(g))], *box7)
             return
         for iy, ix, polys in tile_pieces(g, LAYERS["f"], x0, x1, y0, y1):
+            deg7 = round(LAYERS["f"] * E7)
+            lat7, lon7 = iy * deg7 - 90 * E7, ix * deg7 - 180 * E7
+            if not self.near(lat7, lon7, lat7 + deg7 - 1, lon7 + deg7 - 1):
+                continue
             # The same id from both regions' extracts, so a lake on the border is still kept once.
             piece = int.from_bytes(hashlib.blake2b(f"{osm_id},{iy},{ix}".encode(), digest_size=8).digest(), "big") % (9 * 10**14)
             self.write("f", iy, ix, json.dumps(["r", PIECES + piece, tags, ring_records(polys)], separators=(",", ":"), ensure_ascii=False))
@@ -311,6 +337,8 @@ def pack(args):
                 pts = way_points(obj)
                 if not pts:
                     continue
+                if "building" in tags:
+                    em.settle(*pts[0])
                 record = ["w", obj.id, tags, delta(pts)]
                 for layer in layers:
                     em.emit(layer, record, [p[0] for p in pts], [p[1] for p in pts])
@@ -358,7 +386,7 @@ def pack(args):
             w, s, e, n = unary_union(polys).bounds
             em.emit("f", ["r", SYNTH + obj.id, tags, ring_records(polys)], [round(s * E7), round(n * E7)], [round(w * E7), round(e * E7)])
     em.close()
-    print(f"{em.ponds} ponds and lakes, {em.count} tile records, {em.skipped} features too big", file=sys.stderr)
+    print(f"{em.ponds} ponds and lakes ({em.remote} far from any building left out), {em.count} tile records, {em.skipped} features too big", file=sys.stderr)
 
     # Group by tile; -u drops the copies of what both regions' extracts hold.
     ordered = os.path.join(args.tmp, "sorted.txt")
